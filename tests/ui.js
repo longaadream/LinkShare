@@ -56,7 +56,7 @@
     const mainLeft = () => q('main').getBoundingClientRect().left;
     const move = (type) => rail.dispatchEvent(new PointerEvent(type, { pointerType: 'mouse' }));
     expect(!q('.brand,.logo') && !rail.innerText.includes('LinkShare'), 'no brand in sidebar');
-      expect(!q('#rail button[title], #rail button:not([aria-label])'), 'rail labels without duplicate tooltips');
+    expect(!q('#rail button[title], #rail button:not([aria-label])'), 'rail labels without duplicate tooltips');
     expect(width() >= 50 && width() <= 72, 'icons at rest');
     const startX = mainLeft();
     await shot('overview');
@@ -66,12 +66,12 @@
     click('[data-go="theme"]');
     await wait(() => ready() && document.documentElement.dataset.theme === 'light');
     move('pointerenter');
-      expect(rail.classList.contains('expanded'), 'hover begins immediately');
+    expect(rail.classList.contains('expanded'), 'hover begins immediately');
     await delay(400);
     expect(width() >= 180 && mainLeft() === startX, 'hover without reflow');
     await shot('hover');
     move('pointerleave');
-      expect(!rail.classList.contains('expanded'), 'collapse begins immediately');
+    expect(!rail.classList.contains('expanded'), 'collapse begins immediately');
     await delay(450);
     expect(width() <= 72, 'leave collapses');
     click('[data-go="sidebar"]');
@@ -95,6 +95,64 @@
     await delay(380);
     expect(width() <= 72, 'keyboard focus leaves');
 
+    click('[data-go="site"]');
+    expect(
+      q('#sites') &&
+        q('#sites').innerText.includes('Nintendo eShop') &&
+        q('#sites').innerText.includes('Steam 商店'),
+      'presets from Rust',
+    );
+    await shot('sites');
+    const search = (value) => {
+      q('#siteSearch').value = value;
+      q('#siteSearch').dispatchEvent(new Event('input'));
+    };
+    search('eshop');
+    expect(document.querySelectorAll('#sites .site-entry').length === 1, 'search by display name');
+    search('www.nintendo.com/us/store/games/');
+    click('#sites [data-go="addSite"]');
+    expect(q('#f-url').value === 'www.nintendo.com/us/store/games/', 'carry address from search into editor');
+    q('#f-label').value = 'Nintendo Store · 美国';
+    await shot('addsite');
+    q('#f-url').value = 'localhost';
+    q('#siteForm').requestSubmit();
+    await wait(() => ready() && q('#siteForm .form-error')?.innerText);
+    expect(!!q('#siteForm'), 'invalid site stays in form');
+    q('#f-url').value = 'www.nintendo.com/us/store/games/';
+    q('#siteForm').requestSubmit();
+    await wait(() => ready() && !q('#siteForm'));
+    expect(
+      q('[data-go="check"]').title.includes('Nintendo Store · 美国') && !q('[data-report]'),
+      'save selects without a request',
+    );
+    click('[data-go="site"]');
+    expect(q('.custom .site-choice').getAttribute('aria-current') === 'true', 'saved site selected');
+    await delay(2350);
+    await shot('mysites');
+    click('[data-go^="editSite:"]');
+    q('#f-label').value = '任天堂美区';
+    q('#siteForm').requestSubmit();
+    await wait(() => ready() && !q('#siteForm'));
+    click('[data-go="site"]');
+    expect(q('.custom .site-title').innerText === '任天堂美区', 'edit saved site');
+    click('[data-go^="removeSite:"]');
+    click('[data-go^="deleteSite:"]');
+    await wait(() => ready() && q('#sites') && !q('.custom .site-choice'));
+    expect(q('.current .site-choice').title.includes('www.apple.com'), 'remove and restore default');
+    search('ec.nintendo.com');
+    q('#siteSearch').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await wait(() => q('[data-report]'));
+    expect(
+      q('[data-report]').innerText.includes('eShop') &&
+        q('[data-report] .result-body').title.includes('ec.nintendo.com/HK/'),
+      'select eShop checks the configured URL',
+    );
+    await shot('eshop');
+    click('[data-go="site"]');
+    search('www.apple.com');
+    click('#sites .site-choice');
+    await wait(() => ready() && q('[data-report] .result-body')?.title.includes('www.apple.com'));
+
     click('[data-go="commands"]');
     expect(q('#palette input'), 'command menu');
     await shot('commands');
@@ -116,6 +174,7 @@
     await shot('checked');
     click('[data-go="nav:checks"]');
     expect(document.body.innerText.includes('www.apple.com'), 'diagnostic history');
+    expect(q('.check-history').innerText.includes('ec.nintendo.com'), 'eShop in history after switching');
     await shot('history');
     click('[data-go="nav:home"]');
     click('[data-go="settings"]');

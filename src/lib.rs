@@ -2,6 +2,7 @@ pub mod app;
 pub mod config;
 pub mod dial;
 pub mod relay;
+mod sites;
 
 #[cfg(windows)]
 pub mod windows;

@@ -44,6 +44,17 @@ async fn sharing_lifecycle() {
     let started = app.handle("start", json!(null)).await.unwrap();
     assert_eq!(started["runtime"]["on"], true);
     assert!(app.handle("select", json!("direct")).await.is_err());
+    let with_site = app
+        .handle("siteSave", json!({"url":"https://www.nintendo.com/"}))
+        .await
+        .unwrap();
+    assert_eq!(with_site["runtime"]["on"], true);
+    assert_eq!(with_site["settings"], started["settings"]);
+    let without = app
+        .handle("siteRemove", with_site["sites"]["active"].clone())
+        .await
+        .unwrap();
+    assert_eq!(without["runtime"]["on"], true);
     let stopped = app.handle("stop", json!(null)).await.unwrap();
     assert_eq!(stopped["runtime"]["on"], false);
     let addr = format!("{}:18917", started["settings"]["ip"].as_str().unwrap());

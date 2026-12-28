@@ -3,6 +3,7 @@ use crate::{
     dial,
     platform::{self, Adapter, Gateway},
     relay::Relay,
+    sites::Sites,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -55,6 +56,8 @@ impl Default for Settings {
 struct Saved {
     settings: Settings,
     profiles: Vec<Profile>,
+    #[serde(default)]
+    sites: Sites,
 }
 struct Running {
     gateway: Option<Gateway>,
@@ -76,7 +79,7 @@ pub struct App {
 impl App {
     pub fn load(path: PathBuf) -> Self {
         let mut notice = String::new();
-        let db = if path.exists() {
+        let mut db = if path.exists() {
             std::fs::read(&path)
                 .ok()
                 .and_then(|b| platform::read_config(&b).ok())
@@ -88,6 +91,7 @@ impl App {
         } else {
             Saved::default()
         };
+        db.sites.repair();
         let mut app = Self {
             db,
             path,
@@ -142,7 +146,7 @@ impl App {
         let mut profiles = vec![self.auto.summary(), Profile::direct().summary()];
         profiles.extend(self.db.profiles.iter().map(|p| p.summary()));
         json!({"platform":std::env::consts::OS,"settings":self.db.settings,"profiles":profiles,"networks":self.nets,"plan":self.plan(),
-            "runtime":self.stats(),"hasDriver":self.driver,"occupied":self.busy_gateway,"notice":self.notice})
+            "sites":self.db.sites.view(),"runtime":self.stats(),"hasDriver":self.driver,"occupied":self.busy_gateway,"notice":self.notice})
     }
     fn stats(&self) -> Value {
         let Some(run) = &self.current else {
@@ -189,6 +193,7 @@ impl App {
     fn edit(&mut self, op: &str, body: Value) -> io::Result<()> {
         let mut db = self.db.clone();
         match op {
+            "siteSave" | "siteSelect" | "siteRemove" => db.sites.edit(op, &body)?,
             "select" => {
                 let id = body.as_str().unwrap_or("");
                 self.lookup(id)?;
@@ -359,25 +364,15 @@ impl App {
         self.notice.clear();
         Ok(())
     }
-    pub fn diagnostic(&self, body: &Value) -> io::Result<(Profile, String)> {
-        let host = body.as_str().unwrap_or("www.apple.com");
-        if !matches!(
-            host,
-            "example.com"
-                | "www.microsoft.com"
-                | "steamcommunity.com"
-                | "www.apple.com"
-                | "www.cloudflare.com"
-        ) {
-            return Err(bad("请从列表选择检测站点"));
-        }
+    pub fn diagnostic(&self, body: &Value) -> io::Result<(Profile, url::Url)> {
+        let site = self.db.sites.resolve(body)?;
         Ok((
             if let Some(r) = &self.current {
                 r.actual.clone()
             } else {
                 self.lookup(&self.db.settings.active)?
             },
-            host.into(),
+            site,
         ))
     }
     pub async fn handle(&mut self, op: &str, data: Value) -> io::Result<Value> {
@@ -396,7 +391,9 @@ impl App {
                 self.notice.clear();
                 self.refresh();
             }
-            "theme" | "pad" | "pin" => self.edit(op, data)?,
+            "theme" | "pad" | "pin" | "siteSave" | "siteRemove" | "siteSelect" => {
+                self.edit(op, data)?
+            }
             _ if self.current.is_some() => return Err(bad("请先停止共享，再修改连接设置")),
             "refresh" => {
                 self.refresh();
@@ -408,30 +405,26 @@ impl App {
         Ok(self.snapshot())
     }
 }
-fn page_path(host: &str) -> &'static str {
-    if host == "steamcommunity.com" {
-        "/login/home/"
-    } else {
-        "/"
-    }
-}
-async fn web_test(profile: &Profile, host: &str) -> io::Result<u64> {
+async fn web_test(profile: &Profile, host: &str, path: &str) -> io::Result<(u64, u16)> {
     let now = Instant::now();
     let dest = Target::new(host, 443)?;
     let outgoing = dial::dial(profile, &dest).await?;
     let mut tls = BufReader::new(dial::tls(host, outgoing).await?);
-    let path = page_path(host);
-    tls.write_all(format!("GET {path} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: LinkShare/2.1\r\nConnection: close\r\n\r\n").as_bytes()).await?;
+    tls.write_all(format!("GET {path} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: LinkShare/2.2\r\nConnection: close\r\n\r\n").as_bytes()).await?;
     tls.flush().await?;
     let code = dial::status(&dial::header(&mut tls, vec![]).await?)?;
-    if !(200..400).contains(&code) {
-        return Err(bad(&format!(
-            "已连接到网站，但该站点返回 HTTP {code}。可切换站点复测。"
-        )));
-    }
-    Ok(now.elapsed().as_millis() as u64)
+    Ok((now.elapsed().as_millis() as u64, code))
 }
-async fn dns_test(p: &Profile, server: Ipv4Addr) -> io::Result<u64> {
+fn dns_question(host: &str) -> Vec<u8> {
+    let mut question = Vec::with_capacity(host.len() + 6);
+    for label in host.split('.') {
+        question.push(label.len() as u8);
+        question.extend(label.as_bytes());
+    }
+    question.extend([0, 0, 1, 0, 1]); // A record, IN class
+    question
+}
+async fn dns_test(p: &Profile, server: Ipv4Addr, host: &str) -> io::Result<u64> {
     let now = Instant::now();
     let (_ctrl, relay) = dial::associate(p).await?;
     let udp = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await?;
@@ -444,7 +437,8 @@ async fn dns_test(p: &Profile, server: Ipv4Addr) -> io::Result<u64> {
         .unwrap_or_default()
         .subsec_nanos() as u16;
     query.extend(id.to_be_bytes());
-    query.extend(b"\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00\x07example\x03com\x00\x00\x01\x00\x01");
+    query.extend(b"\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00");
+    query.extend(dns_question(host));
     udp.send(&query).await?;
     let mut result = [0; 4096];
     let n = udp.recv(&mut result).await?;
@@ -452,13 +446,16 @@ async fn dns_test(p: &Profile, server: Ipv4Addr) -> io::Result<u64> {
         || result[10..12] != id.to_be_bytes()
         || result[12] & 128 == 0
         || result[13] & 15 != 0
+        || result[14..16] != [0, 1]
+        || !result[22..query.len()].eq_ignore_ascii_case(&query[22..])
         || result[16..18] == [0, 0]
     {
         return Err(bad("DNS 响应异常"));
     }
     Ok(now.elapsed().as_millis() as u64)
 }
-pub async fn check(p: Profile, host: &str) -> io::Result<Value> {
+pub async fn check(p: Profile, site: &url::Url) -> io::Result<Value> {
+    let host = site.domain().ok_or_else(|| bad("需要公网域名"))?;
     let p = dial::prepare(p).await?;
     let test = Relay::open(Ipv4Addr::LOCALHOST, 0, p.clone(), Access::internal(), true).await?;
     let local = Profile {
@@ -466,17 +463,45 @@ pub async fn check(p: Profile, host: &str) -> io::Result<Value> {
         port: test.port,
         ..Profile::local()
     };
-    let (web, dns) = tokio::join!(dial::timed(11, web_test(&local, host)), async {
-        let first = dial::timed(5, dns_test(&local, Ipv4Addr::new(1, 1, 1, 1))).await;
-        if first.is_ok() {
-            first
-        } else {
-            dial::timed(6, dns_test(&local, Ipv4Addr::new(8, 8, 8, 8))).await
+    let (response, dns) = tokio::join!(
+        dial::timed(11, web_test(&local, host, site.path())),
+        async {
+            let first = dial::timed(5, dns_test(&local, Ipv4Addr::new(1, 1, 1, 1), host)).await;
+            if first.is_ok() {
+                first
+            } else {
+                dial::timed(6, dns_test(&local, Ipv4Addr::new(8, 8, 8, 8), host)).await
+            }
         }
-    });
+    );
     let reason = test.stats.last.lock().unwrap().clone();
+    let code = response.as_ref().ok().map(|x| x.1);
+    let web = response
+        .as_ref()
+        .ok()
+        .filter(|(_, code)| (200..400).contains(code))
+        .map(|x| x.0);
+    let problem = match response {
+        Ok((_, code)) if !(200..400).contains(&code) => {
+            format!("已连接到网站，但该站点返回 HTTP {code}。可切换站点复测。")
+        }
+        Err(_) if !reason.is_empty() => reason,
+        Err(e) => e.to_string(),
+        _ if dns.is_err() => {
+            "未收到该域名的有效 DNS 应答，请检查域名和 UDP，或改用仅 DNS 模式".to_owned()
+        }
+        _ => String::new(),
+    };
     Ok(
-        json!({"site":host,"path":page_path(host),"kind":p.kind,"udpMode":p.udp_mode(),"web":web.as_ref().ok(),"dns":dns.as_ref().ok(),
-        "problem":if !reason.is_empty(){reason}else if let Err(e)=web{e.to_string()}else if dns.is_err(){"未收到 DNS 应答，检查 UDP 或换用仅 DNS 模式".to_owned()}else{String::new()}}),
+        json!({"site":host,"path":site.path(),"kind":p.kind,"udpMode":p.udp_mode(),"web":web,"status":code,"dns":dns.ok(),"problem":problem}),
     )
+}
+
+#[cfg(test)]
+#[test]
+fn dns_query_uses_the_actual_site_domain() {
+    assert_eq!(
+        dns_question("ec.nintendo.com"),
+        b"\x02ec\x08nintendo\x03com\0\0\x01\0\x01"
+    );
 }

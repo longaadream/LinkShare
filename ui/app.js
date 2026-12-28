@@ -19,7 +19,6 @@ const nav = {
   checks: ['检测记录', 'activity'],
 };
 const protocols = { direct: '电脑网络', socks5: 'SOCKS5', http: 'HTTP', https: 'HTTPS', auto: '自动识别' };
-const sites = ['www.apple.com', 'steamcommunity.com', 'www.microsoft.com', 'www.cloudflare.com', 'example.com'];
 const endpoint = (p) => (p.kind === 'direct' ? '系统路由 · VPN / TUN' : p.host + ':' + p.port);
 const pIcon = (p) =>
   p.id === 'direct'
@@ -57,7 +56,7 @@ let state,
   padded = false,
   device = 0,
   page = 'home',
-  site = sites[0];
+  site;
 let switching = '',
   checking = false,
   polling = false,
@@ -94,6 +93,7 @@ function apply(s) {
   if (!st || st.pad !== s.settings.pad) padded = s.settings.pad;
   state = s;
   st = s.settings;
+  site = s.sites.list.find((entry) => entry.url === s.sites.active) || s.sites.list[0];
   live = s.runtime;
   profile = s.profiles.find((p) => p.id === st.active) || s.profiles[0];
   net = s.networks.find((n) => n.ip === st.ip);
@@ -104,7 +104,7 @@ function apply(s) {
 }
 async function change(op, data = null, note = '') {
   if (switching) return;
-  if (live?.on && !['stop', 'theme', 'pad', 'pin'].includes(op)) {
+  if (live?.on && !['stop', 'theme', 'pad', 'pin', 'siteSave', 'siteRemove', 'siteSelect'].includes(op)) {
     toast('请先停止共享，再修改连接设置');
     return;
   }
@@ -115,7 +115,8 @@ async function change(op, data = null, note = '') {
   try {
     apply(await api(op, data));
     ok = true;
-    if (['set', 'select', 'profile', 'delete', 'refresh'].includes(op)) lastCheck = null;
+    if (['set', 'select', 'profile', 'delete', 'refresh', 'siteSave', 'siteRemove', 'siteSelect'].includes(op))
+      lastCheck = null;
     if (op === 'set' || op === 'delete' || op === 'profile') closeOverlay();
     if (note) toast(note);
   } catch (e) {
@@ -348,7 +349,7 @@ function canStart() {
 }
 function topActions() {
   const busy = switching === 'start' || switching === 'stop';
-  return `<div class="test row">${button('check', checking ? '检测中' : '检测网络', checking ? 'refresh' : 'activity', 'btn', site, checking ? 'disabled' : '')}${button('site', '', 'chevron-down', 'btn', '选择检测站点', checking ? 'disabled' : '')}</div>
+  return `<div class="test row">${button('check', checking ? '检测中' : '检测网络', checking ? 'refresh' : 'activity', 'btn', '检测 ' + site.name + ' · ' + site.url, checking || switching ? 'disabled' : '')}${button('site', '', 'chevron-down', 'btn', '选择或添加检测网站', checking || switching ? 'disabled' : 'aria-haspopup="dialog"')}</div>
      ${button(live.on ? 'stop' : 'start', busy ? (live.on ? '停止中' : '启动中') : live.on ? '停止共享' : '开始共享', busy ? 'refresh' : live.on ? 'player-stop' : 'player-play', 'btn ' + (live.on ? 'stop' : 'primary'), live.on ? '停止共享  ' + shortcut() + ' + Enter' : '开始共享  ' + shortcut() + ' + Enter', switching || (!live.on && !canStart()) ? 'disabled' : '')}`.replaceAll(
     'icon-tabler-refresh',
     'icon-tabler-refresh spin',
@@ -376,7 +377,7 @@ function notices() {
   const r = lastCheck;
   if (r && page !== 'checks' && r.pid === st.active) {
     const pass = r.web != null && r.dns != null;
-    out += `<div class="notice ${pass ? 'success' : ''}" data-report="1">${icon(pass ? 'circle-check' : 'alert-circle')}<span class="fill">${esc(r.site)} &nbsp; · &nbsp; HTTPS ${ms(r.web)} &nbsp; · &nbsp; ${r.udpMode === 'dns' ? 'DoH' : 'DNS'} ${ms(r.dns)}${r.problem ? '<br>' + esc(r.problem) : ''}</span>${button('nav:checks', '查看记录')}${ib('dismiss', 'x', '关闭检测结果', true)}</div>`;
+    out += `<div class="notice ${pass ? 'success' : ''}" data-report="1">${icon(pass ? 'circle-check' : 'alert-circle')}<span class="fill result-body" title="${esc(r.url)}"><strong>${esc(r.label)}</strong> &nbsp; · &nbsp; HTTPS ${ms(r.web)}${r.web != null && r.status ? ' (' + httpInfo(r) + ')' : ''} &nbsp; · &nbsp; ${r.udpMode === 'dns' ? 'DoH' : 'DNS'} ${ms(r.dns)}${r.problem ? '<br>' + esc(r.problem) : ''}</span>${button('nav:checks', '查看记录')}${ib('dismiss', 'x', '关闭检测结果', true)}</div>`;
   }
   if (live.on && live.last && page === 'home')
     out += `<div class="notice">${icon('alert-triangle')}<span class="fill">最近一次错误 &nbsp; ${esc(live.last)}</span>${button('nav:devices', '查看统计')}</div>`;
@@ -452,7 +453,8 @@ function updateLive() {
     $('.emptyhint').textContent = live.on ? '等待设备流量' : '开始共享后显示流量';
     if (chart) {
       const now = performance.now();
-      const samples = (list) => list.map((y, i) => ({ x: Math.max(-60, Math.min(0, (times[i] - now) / 1000)), y }));
+      const samples = (list) =>
+        list.map((y, i) => ({ x: Math.max(-60, Math.min(0, (times[i] - now) / 1000)), y }));
       chart.data.datasets[0].data = samples(rx);
       chart.data.datasets[1].data = samples(tx);
       chart.update('none');
@@ -561,16 +563,184 @@ function devices() {
     <div class="row hint">${icon('info-circle')}<span>仅记录本次共享期间见过的设备，断开后仍保留到停止共享。${gateway ? '每台设备需要单独的 IP。' : '未指定 IP 时，按首次接入顺序占用名额。'}</span></div>
     ${live.last ? `<div class="notice info">${icon('alert-circle')}最近一次错误 &nbsp; ${esc(live.last)}</div>` : ''}`;
 }
-function checks() {
-  return `<div class="between"><small>检测电脑经过所选出口的 HTTPS 请求和 DNS 查询。耗时包含建立连接的时间。</small>${button('clear', '清空记录', 'trash', 'disclosure', '', historyList.length ? '' : 'disabled')}</div>
-    ${historyList.length ? `<table class="table"><thead><tr><th style="width:14%">时间</th><th style="width:23%">网络出口</th><th style="width:31%">站点</th><th>HTTPS</th><th>DNS</th></tr></thead><tbody>${historyList.map((r) => `<tr><td>${esc(r.time)}</td><td class="ell" title="${esc(r.name)}">${esc(r.name)}<small>${protocols[r.kind] || '—'}</small></td><td class="ell" title="${esc(r.site)}">${esc(r.site)}</td><td class="${r.web == null ? 'warn' : 'ok'}">${ms(r.web)}</td><td class="${r.dns == null ? 'warn' : 'ok'}">${ms(r.dns)}<small>${r.udpMode === 'dns' ? 'DoH' : r.udpMode === 'local' ? '电脑 UDP' : '代理 UDP'}</small></td></tr>${r.problem ? '<tr class="problem"><td colspan="5">' + esc(r.problem) + '</td></tr>' : ''}`).join('')}</tbody></table><p class="hint">最近 30 次检测仅保留到关闭应用。请在设备上另做实际连接测试。</p>` : `<div class="empty"><span class="sq">${icon('activity')}</span><h2>还没有检测记录</h2><p>默认检测 www.apple.com，可用右上角的下拉菜单切换站点。</p>${button('check', '检测当前出口', 'activity', 'btn', site, checking ? 'disabled' : '')}</div>`}`;
+const siteHost = (entry) => new URL(entry.url).hostname;
+const siteAddress = (entry) => {
+  const { hostname, pathname } = new URL(entry.url);
+  return hostname + (pathname === '/' ? '' : pathname);
+};
+function sitePicker() {
+  if (switching || checking) return;
+  modal(
+    `<section id="sites" class="panel" role="dialog" aria-modal="true" aria-label="选择检测网站">
+      <div class="mhead"><h2>选择检测网站</h2>${blank}
+        ${button('addSite', '添加网站', 'plus', 'btn primary')}
+        ${ib('close', 'x', '关闭  Esc')}</div>
+      <div class="site-filter">${icon('search')}<input id="siteSearch" type="search" autocomplete="off" spellcheck="false" aria-label="搜索网站" placeholder="搜索名称或域名"></div>
+      <div class="site-list"></div>
+      <div class="site-foot row">${icon('activity')}点选网站立即检测${blank}<kbd>↑</kbd><kbd>↓</kbd> 选择 <kbd>Enter</kbd> 检测</div>
+    </section>`,
+    '#siteSearch',
+  );
+  const search = $('#siteSearch'),
+    list = $('#sites .site-list');
+  const groups = [
+    ['custom', '我的网站', 'link'],
+    ['game', '游戏服务', 'device-gamepad-2'],
+    ['general', '通用网站', 'world'],
+  ];
+  const refreshSites = () => {
+    const query = search.value.trim().toLowerCase();
+    list.innerHTML =
+      groups
+        .map(([group, title, symbol]) => {
+          const items = state.sites.list
+            .map((s, index) => {
+              if (s.group !== group || !(s.name + ' ' + s.url).toLowerCase().includes(query)) return '';
+              const active = s.url === site.url,
+                address = siteAddress(s);
+              return `<div class="site-entry ${active ? 'current' : ''} ${group}">
+          ${button(
+            'test:' + index,
+            `<span class="site-icon">${icon(symbol)}</span><span class="site-title ell">${esc(s.name)}</span>
+            <span class="site-address ell">${esc(s.group === 'custom' ? address : siteHost(s))}</span>${active ? icon('check') : ''}`,
+            '',
+            'site-choice',
+            '',
+            `title="${esc(s.url)}" aria-label="${esc(s.name)}，${esc(address)}" ${active ? 'aria-current="true"' : ''}`,
+          )}
+          ${group === 'custom' ? ib('editSite:' + index, 'pencil', '编辑 ' + s.name) + ib('removeSite:' + index, 'trash', '删除 ' + s.name) : ''}
+        </div>`;
+            })
+            .join('');
+          return items ? `<h3>${title}</h3>${items}` : '';
+        })
+        .join('') ||
+      `<div class="no-sites">没有匹配的网站${button('addSite', '添加网站', 'plus', 'link')}</div>`;
+    list.scrollTop = 0;
+  };
+  search.oninput = refreshSites;
+  refreshSites();
+  $('#sites').onkeydown = (e) => {
+    if (e.isComposing) return;
+    const rows = $$('#sites .site-choice');
+    if (!rows.length) return;
+    if (e.key === 'Enter' && e.target === search) {
+      e.preventDefault();
+      rows[0].click();
+    }
+    if (['ArrowDown', 'ArrowUp'].includes(e.key)) {
+      e.preventDefault();
+      const i = rows.indexOf(document.activeElement);
+      const next =
+        i < 0
+          ? e.key === 'ArrowDown'
+            ? 0
+            : rows.length - 1
+          : (i + (e.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length;
+      rows[next].focus({ preventScroll: true });
+      rows[next].scrollIntoView({ block: 'nearest' });
+    }
+  };
 }
+function siteEditor(entry) {
+  const editing = !!entry;
+  const value = $('#siteSearch')?.value.trim() || '';
+  const prefill = value.includes('.') && !/[\s?#@]/.test(value) ? value : '';
+  const label = entry && entry.name !== siteHost(entry) ? entry.name : '';
+  panel(
+    editing ? '编辑检测网站' : '添加检测网站',
+    field(
+      'url',
+      '网站地址',
+      input(
+        'url',
+        entry?.url || prefill,
+        '例如 www.nintendo.com/us/store/games/',
+        'maxlength="1024" required inputmode="url" autocapitalize="none"',
+      ),
+      '填写公网域名或 HTTPS 网址，可保留路径。请去掉账号、密码、问号参数和 # 片段。',
+    ) +
+      field(
+        'label',
+        '显示名称 <span class="note">可选</span>',
+        input('label', label, '不填则显示域名', 'maxlength="40"'),
+      ) +
+      `<div class="hint-block">${icon('shield-check', 'tiny')} 保存后会选中该网站。点击检测时才会请求网页并查询 DNS。</div>`,
+    editing ? '保存并选中' : '添加并选中',
+    button('site', '返回列表', 'chevron-left', 'link'),
+    '#f-url',
+    'siteForm',
+  );
+  const form = $('#siteForm');
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const ok = await change('siteSave', {
+      prior: entry?.url || '',
+      url: $('#f-url').value,
+      name: $('#f-label').value,
+    });
+    if (ok) {
+      closeOverlay();
+      toast('已选中 ' + site.name + '，点击「检测网络」开始检测');
+    }
+  };
+}
+function removeSiteDialog(index) {
+  const entry = state.sites.list[index];
+  if (entry?.group !== 'custom') return;
+  modal(
+    `<section class="modal" role="dialog" aria-modal="true" aria-label="删除检测网站">
+       <h2>删除检测网站？</h2>
+       <p>确定从列表移除“${esc(entry.name)}”？${entry.url === site.url ? '移除后将选中 Apple。' : ''}已有检测记录会保留。</p>
+       <div class="row">${blank}${button('site', '取消', '', 'btn')}${button('deleteSite:' + index, '删除网站', '', 'btn red')}</div>
+     </section>`,
+    '.modal button',
+  );
+}
+async function chooseAndTest(entry) {
+  if (!entry || switching || checking) return;
+  if (entry.url !== site.url && !(await change('siteSelect', entry.url))) return;
+  closeOverlay();
+  await runCheck();
+}
+const httpInfo = (r) =>
+  r.status ? 'HTTP ' + r.status + (r.status >= 300 && r.status < 400 ? ' · 重定向' : '') : '';
+function checks() {
+  return `<div class="between check-tools"><button type="button" class="disclosure" data-go="site" title="${esc(site.url)}" ${checking ? 'disabled' : ''}>${icon('world')}<span class="ell">${esc(site.name)}</span>${icon('chevron-down')}</button>
+    ${blank}${button('addSite', '添加网站', 'plus', 'disclosure', '', checking ? 'disabled' : '')}${button('clear', '清空记录', 'trash', 'disclosure', '', historyList.length ? '' : 'disabled')}</div>
+    ${
+      historyList.length
+        ? `<table class="table check-history"><thead><tr><th style="width:14%">时间</th><th style="width:20%">网络出口</th><th style="width:32%">网站</th><th style="width:19%">HTTPS</th><th>DNS</th></tr></thead><tbody>${historyList
+            .map(
+              (r) => `<tr><td>${esc(r.time)}</td>
+        <td class="ell" title="${esc(r.name)}">${esc(r.name)}<small>${protocols[r.kind] || '—'}</small></td>
+        <td class="ell" title="${esc(r.url)}">${esc(r.label)}<small class="ell">${esc(r.site)}</small></td>
+        <td class="${r.web == null ? 'warn' : 'ok'}">${ms(r.web)}<small>${httpInfo(r)}</small></td>
+        <td class="${r.dns == null ? 'warn' : 'ok'}">${ms(r.dns)}<small>${r.udpMode === 'dns' ? 'DoH' : r.udpMode === 'local' ? '电脑 UDP' : '代理 UDP'}</small></td></tr>${r.problem ? `<tr class="problem"><td colspan="5">${esc(r.problem)}</td></tr>` : ''}`,
+            )
+            .join(
+              '',
+            )}</tbody></table><p class="hint">记录保留本次打开期间的最近 30 次检测。HTTPS 计时到首次响应，不跟随重定向。DNS 查询所选网站的域名。</p>`
+        : `<div class="empty"><span class="sq">${icon('activity')}</span><h2>还没有检测记录</h2><p class="ell">当前网站为 ${esc(siteHost(site))}，你可以切换或添加检测网站。</p>${button('check', checking ? '检测中' : '检测当前出口', 'activity', 'btn', site.url, checking ? 'disabled' : '')}</div>`
+    }`;
+}
+
 async function runCheck() {
   if (checking || switching) return;
+  clearTimeout(toastTimer);
+  $('#toast').replaceChildren();
   checking = true;
   lastCheck = null;
-  const dest = site,
-    record = { pid: profile.id, name: profile.name, site: dest, kind: profile.kind, udpMode: udpInfo().mode };
+  const dest = site.url,
+    record = {
+      pid: profile.id,
+      name: profile.name,
+      label: site.name,
+      url: dest,
+      site: siteHost(site),
+      kind: profile.kind,
+      udpMode: udpInfo().mode,
+    };
   render();
   try {
     Object.assign(record, await api('check', dest));
@@ -581,7 +751,7 @@ async function runCheck() {
   checking = false;
   historyList.unshift(record);
   historyList.length = Math.min(30, historyList.length);
-  if (record.pid === profile.id) lastCheck = record;
+  if (record.pid === profile.id && record.url === site.url) lastCheck = record;
   if (page === 'checks') render();
   else {
     $('#notices').innerHTML = notices();
@@ -766,7 +936,8 @@ function profilePanel(id = '', fromAuto = false) {
       explain();
       toast('已识别代理链接，请核对后保存');
     } catch {
-      $('.form-error').textContent = '请粘贴单个 SOCKS5、HTTP 或 HTTPS 代理地址。订阅链接需在代理客户端中使用。';
+      $('.form-error').textContent =
+        '请粘贴单个 SOCKS5、HTTP 或 HTTPS 代理地址。订阅链接需在代理客户端中使用。';
     }
   });
   $('#edit').onsubmit = (e) => {
@@ -855,6 +1026,9 @@ function help() {
     `<h3>先选网络出口</h3>
     <p>第一个出口会读取${state.platform === 'windows' ? 'Windows 的静态代理设置' : '系统代理环境变量'}，未找到时尝试本机 7890 端口。使用其他端口或远程服务时，点“添加出口”输入 SOCKS5、HTTP 或 HTTPS 代理。</p>
     <p>“电脑网络”使用本机的实际路由，适合已开启全局 VPN 或 TUN 的电脑。分流规则可能让部分流量直接连接。</p>
+    <div class="section"><h3>检测网站</h3>
+    <p>点“检测网络”右侧箭头，选择网站会立即检测，下一次默认沿用。点“添加网站”可保存常用域名或 HTTPS 路径。自定义网站旁的铅笔和垃圾桶可以编辑或移除网站。</p>
+    <p>HTTPS 只读取首次响应，不跟随重定向。DNS 查询同一域名的 IPv4 地址。Nintendo eShop 使用港区公开商品页，检测结果仅代表电脑出口能否访问该页。主机登录、下载和联机仍需在设备上验证。</p></div>
     <div class="section"><h3>游戏主机和其他设备</h3>
     <p>1. 电脑与设备接入同一家庭网络，选择局域网网卡，检测网络后开始共享。</p>
     <p>2. 在 Switch 的互联网设置中选中当前网络，进入“更改设置”。把 IP 和 DNS 改为手动，按首页填入全部地址，代理服务器保持关闭。其他设备也能使用此方法。</p>
@@ -865,7 +1039,7 @@ function help() {
     <p>网关支持 IPv4 的 TCP 和 UDP。游戏联机推荐支持 UDP 的 SOCKS5 或电脑网络。普通 HTTP 和 HTTPS 代理默认仅转发 TCP 以及指定 DNS 查询。使用“电脑网络”处理 UDP 时可能直连。</p>
     <p>网络检测仅验证电脑侧出口。转发速度、延迟和 NAT 类型取决于线路、代理和路由器。共享时保持应用打开，电脑不要休眠。</p></div>
     <div class="section"><h3>侧栏与键盘操作</h3><p>移入左侧图标栏可查看名称，移出后自动收起。点击左上角的侧栏按钮可固定展开，再点击一次恢复自动收起。</p><p><kbd>${shortcut()} K</kbd> 搜索命令　<kbd>${shortcut()} B</kbd> 固定或收起侧栏</p><p><kbd>${shortcut()} Enter</kbd> 开始或停止　<kbd>Esc</kbd> 返回</p></div>
-    <div class="hint-block">2.1.0 · Rust / Tauri 2<br>网关组件 pcap2socks · ${state.platform === 'windows' ? 'Npcap' : 'libpcap'}<br>图标 Tabler Icons · 图表 Chart.js</div>`,
+    <div class="hint-block">2.2.0 · Rust / Tauri 2<br>网关组件 pcap2socks · ${state.platform === 'windows' ? 'Npcap' : 'libpcap'}<br>图标 Tabler Icons · 图表 Chart.js</div>`,
   );
 }
 function commandPalette() {
@@ -876,7 +1050,10 @@ function commandPalette() {
       live.on ? 'player-stop' : 'player-play',
       shortcut() + ' Enter',
     ],
-    ['check', '检测网络 · ' + site, 'activity'],
+    ['check', '检测网络 · ' + site.name, 'activity'],
+    ['site', '选择检测网站', 'world'],
+    ['addSite', '添加检测网站', 'plus'],
+    ...state.sites.list.map((entry, i) => ['test:' + i, '检测 · ' + entry.name, 'world-check']),
     ['settings', '连接设置', 'settings'],
     ['sidebar', st.pinned ? '取消固定侧栏' : '固定展开侧栏', 'layout-sidebar', shortcut() + ' B'],
     ...Object.entries(nav).map(([k, [label, i]]) => ['nav:' + k, label, i]),
@@ -964,25 +1141,15 @@ function go(cmd, el) {
     $('#notices').innerHTML = notices();
     return;
   }
-  if (key === 'site')
-    return menu(
-      el,
-      '<div class="poplabel">选择并检测站点</div>' +
-        sites
-          .map((s, i) =>
-            option(
-              'test:' + i,
-              s === 'steamcommunity.com' ? 'Steam 登录页' : s,
-              'world',
-              s === site,
-              s === 'steamcommunity.com' ? s : '',
-            ),
-          )
-          .join(''),
-    );
-  if (key === 'test') {
-    site = sites[+id];
-    return runCheck();
+  if (key === 'site') return sitePicker();
+  if (key === 'test') return chooseAndTest(state.sites.list[+id]);
+  if (key === 'addSite' && !checking) return siteEditor();
+  if (key === 'editSite') return siteEditor(state.sites.list[+id]);
+  if (key === 'removeSite') return removeSiteDialog(+id);
+  if (key === 'deleteSite') {
+    return change('siteRemove', state.sites.list[+id].url, '已删除检测网站').then((ok) => {
+      if (ok) sitePicker();
+    });
   }
   if (key === 'stop') return change('stop', null, '已停止共享');
   if (key === 'start') {
@@ -1045,7 +1212,8 @@ function go(cmd, el) {
   if (key === 'udp') {
     let html = '<div class="poplabel">当前策略 · ' + udpInfo().label + '</div>';
     if (st.active === 'auto') html += option('clone', '另存为自定义出口', 'plus', false, '可修改 UDP 策略');
-    else if (st.active !== 'direct') html += option('edit:' + st.active, '编辑 UDP 策略', 'adjustments-horizontal');
+    else if (st.active !== 'direct')
+      html += option('edit:' + st.active, '编辑 UDP 策略', 'adjustments-horizontal');
     return menu(el, html + option('help', '了解 UDP 支持', 'help'));
   }
   if (key === 'settings') return settings();

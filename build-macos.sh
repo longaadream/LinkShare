@@ -24,8 +24,8 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
   <key>CFBundleIdentifier</key><string>dev.linkshare.desktop</string>
   <key>CFBundleExecutable</key><string>linkshare</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleVersion</key><string>2.1.0</string>
-  <key>CFBundleShortVersionString</key><string>2.1.0</string>
+  <key>CFBundleVersion</key><string>2.2.0</string>
+  <key>CFBundleShortVersionString</key><string>2.2.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSLocalNetworkUsageDescription</key>
   <string>在你选定的局域网网卡上向其他设备提供网络共享。</string>

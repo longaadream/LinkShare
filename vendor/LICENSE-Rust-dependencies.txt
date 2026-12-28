@@ -1,4 +1,4 @@
-LinkShare 2.1 • Rust crates and third-party licenses • Windows, Linux, macOS
+LinkShare 2.2 • Rust crates and third-party licenses • Windows, Linux, macOS
 
 adler2-2.0.1    0BSD OR MIT OR Apache-2.0    https://github.com/oyvindln/adler2    1,2,3
 aho-corasick-1.1.5    Unlicense OR MIT    https://github.com/BurntSushi/aho-corasick    4,5

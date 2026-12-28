@@ -1,4 +1,4 @@
-# LinkShare 2.1.0
+# LinkShare 2.2.0
 
 LinkShare 是用 Rust 和 Tauri 2 编写的局域网共享工具。它可以让同一家庭网络中的游戏机、手机和电脑使用这台电脑的 SOCKS5、HTTP、HTTPS 代理或系统网络。
 
@@ -6,6 +6,14 @@ LinkShare 是用 Rust 和 Tauri 2 编写的局域网共享工具。它可以让�
 - **混合代理模式**适合支持 HTTP 或 SOCKS5 的应用。将代理地址和端口设为首页显示的局域网地址和共享端口。
 
 请仅在可信局域网内开启共享。具体设置、各平台依赖、UDP 支持范围及排障步骤见[使用说明](使用说明.txt)。
+
+## 检测网站
+
+点击「检测网络」右侧箭头，按名称或域名搜索。点选网站会立即检测，重启后仍会记住选择。内置 11 个网站，覆盖 Nintendo eShop、Nintendo Store 日本站、任天堂账号、Steam、PlayStation、Xbox 和通用网站。
+
+在「添加网站」里可以保存最多 32 个自定义 HTTPS 地址。接受公网域名和路径，使用默认端口 443，拒绝账号、密码、IP、局域网域名、查询参数及片段。点击保存只更新列表与当前选择。用户可以在共享时编辑和删除自定义网站。
+
+检测并行请求网页和查询该域名的 IPv4 记录，记录首次 HTTP 响应状态与耗时，不跟随重定向。Nintendo eShop 预设访问[港区公开商品页](https://ec.nintendo.com/HK/zh/titles/70010000009373)。实际登录、购买、下载和联机仍需在主机上验证。
 
 ## 构建
 
@@ -66,7 +74,7 @@ cargo build --locked --example verify
 python tests\transport.py
 ```
 
-传输测试用 Python 3 标准库在回环地址建立本地模拟代理。以下 Windows 可选检查依赖真实网络。请先结束旧版共享，确认本机有可用的私有网卡、Npcap 与本机 7890 混合代理，且 18917 测试端口空闲。它们会短暂启停测试网关及局域网入口，访问 www.apple.com、example.com、Steam 登录页、Microsoft 和 DNS 服务。
+传输测试用 Python 3 标准库在回环地址建立本地模拟代理。以下 Windows 可选检查依赖真实网络。请先结束旧版共享，确认本机有可用的私有网卡、Npcap 与本机 7890 混合代理，且 18917 测试端口空闲。它们会短暂启停测试网关及局域网入口，访问 www.apple.com、example.com、Steam 登录页、任天堂港区商品页、美区游戏页、Microsoft 和 DNS 服务。
 
 ```powershell
 cargo test --locked -- --include-ignored --nocapture

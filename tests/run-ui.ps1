@@ -14,7 +14,7 @@ $Proc = $null
 try {
     $Proc = Start-Process -FilePath $App -WindowStyle Hidden -PassThru -RedirectStandardError (Join-Path $Dir.FullName 'debug.log')
     $Watch = [Diagnostics.Stopwatch]::StartNew()
-    while ($Watch.Elapsed.TotalSeconds -lt 75) {
+    while ($Watch.Elapsed.TotalSeconds -lt 115) {
         Start-Sleep -Milliseconds 300
         $Proc.Refresh()
         if ($Proc.HasExited) { throw "Application exited before finishing tests" }
