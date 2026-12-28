@@ -1,6 +1,17 @@
 name: Build macOS Universal
 on:
   workflow_dispatch:
+    inputs:
+      runner:
+        description: Standard macOS build host (both architectures are packaged)
+        required: true
+        type: choice
+        default: macos-26
+        options:
+          - macos-26
+          - macos-26-intel
+          - macos-15
+          - macos-15-intel
 
 permissions:
   contents: read
@@ -8,7 +19,7 @@ permissions:
 jobs:
   macos:
     name: Apple Silicon and Intel
-    runs-on: macos-15
+    runs-on: ${{ inputs.runner }}
     timeout-minutes: 35
     env:
       MACOSX_DEPLOYMENT_TARGET: '12.0'
@@ -27,8 +38,8 @@ jobs:
           rustc -Vv
       - name: Package both architectures and verify ad-hoc signature
         run: sh ./build-macos.sh --universal
-      - name: Run offline functional tests on Apple Silicon
-        run: cargo test --locked --release --target aarch64-apple-darwin
+      - name: Run functional tests on the native architecture
+        run: cargo test --locked --release --target "$(rustc -vV | awk '/^host:/ {print $2}')"
       - name: Check app and helper in the distribution archive
         shell: bash
         run: |
