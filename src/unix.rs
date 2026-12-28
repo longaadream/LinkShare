@@ -142,6 +142,20 @@ pub fn store(path: &Path, plain: &[u8]) -> io::Result<()> {
 }
 
 fn helper() -> Option<PathBuf> {
+    #[cfg(target_os = "macos")]
+    if let Ok(exe) = env::current_exe()
+        && let Some(contents) = exe.parent().and_then(Path::parent)
+        && contents.ends_with("Contents")
+        && exe.parent().is_some_and(|p| p.ends_with("MacOS"))
+    {
+        let bundled = contents.join("Helpers/pcap2socks");
+        if bundled
+            .metadata()
+            .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+        {
+            return Some(bundled);
+        }
+    }
     [
         "/usr/local/bin/pcap2socks",
         "/opt/homebrew/bin/pcap2socks",

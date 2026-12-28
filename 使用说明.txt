@@ -6,8 +6,9 @@
 各平台启动方式
 • Windows x64　完整解压后双击 LinkShare.exe，保留同目录 WebView2Loader.dll。需要 WebView2 运行时。网关模式使用电脑上已有的 Npcap。请先退出旧版，2.2 会读取同一 Windows 账户已有的 2.0 和 2.1 配置。
 • Linux x64　按 Ubuntu 24.04 环境构建，需要带图形桌面的系统及 GTK 3、WebKitGTK 4.1、OpenSSL 等运行库。Ubuntu 24.04 对应软件包有 libgtk-3-0t64、libwebkit2gtk-4.1-0 和 libssl3t64。解压 tar.gz，进入 LinkShare 目录执行 ./linkshare。若系统提示缺少动态库，请通过发行版的软件管理器补齐。建议在普通用户会话运行。
-• macOS　提供 Apple Silicon 交叉检查过的源码和原生构建脚本，详见源码 README.md。未提供预编译程序。
-• Linux 和 macOS　未找到网关组件时，首次使用默认进入混合代理。网关还需要适用于本机的 pcap2socks、libpcap 以及网卡访问权限。程序在 /usr/local/bin、/opt/homebrew/bin 和 /usr/bin 查找可执行的 pcap2socks。这些组件需另行准备。仅使用混合代理不依赖它们。请勿以 root 运行整个桌面程序。
+• macOS 12 及以上　解压 Universal 压缩包，将整个 LinkShare.app 放入「应用程序」。包含 Apple 芯片和 Intel 两种架构，采用本地临时签名，没有 Apple 开发者 ID 签名和公证。系统可能提示无法验证开发者。请先核对来源和 SHA-256，按 Apple 官方安全说明处理。不要关闭系统安全机制。若系统询问本地网络访问，请根据需要允许。
+• macOS 通用包已附带 pcap2socks。使用网关仍然需要当前用户有网卡抓包权限。若无法启动，先检查本地网络及 BPF 设备访问权限。混合代理无需抓包权限，只适用于支持设置代理的应用。请勿用 root 运行整个桌面程序。
+• Linux　网关模式需要另行准备适用于本机的 pcap2socks、libpcap 以及网卡访问权限。程序在 /usr/local/bin、/opt/homebrew/bin 和 /usr/bin 查找可执行的 pcap2socks。未找到时，首次使用默认进入混合代理。
 • 当前桌面应用在本机提供网络共享。Switch、手机和平板作为接入设备，无需安装 LinkShare。
 
 快速开始
@@ -72,7 +73,7 @@ UDP 和 DNS
 数据与组件
 Windows 版使用当前用户的 DPAPI 加密配置，文件位于 %LOCALAPPDATA%\LinkShare\profiles.dat 。退出程序后删除这个文件会重置所有已保存出口和设置。WebView2 的本地缓存也放在 LinkShare 目录下。Linux 的设置保存在 $XDG_CONFIG_HOME/LinkShare/profiles.dat，未设置该变量时保存在 ~/.config/LinkShare/profiles.dat。macOS 的设置保存在 ~/Library/Application Support/LinkShare/profiles.dat。这两个平台只把普通偏好和不含账号密码的出口以用户专属权限写入文件，带账号或密码的出口仅本次运行有效，退出后需重新添加。
 程序不读取游戏存档，不要求登录 Steam 或任天堂，不安装证书，不修改系统代理、IP 转发、防火墙或开机启动项。HTTP Basic 和 SOCKS5 认证本身可能明文传输，优先使用本机或可信代理。
-这是本地编译的未签名程序。桌面界面使用 Tauri 2、Tabler Icons 和 Chart.js，内置 Inter 和 Noto Sans SC 界面字体。Windows 网关使用已归档的开源组件 pcap2socks 0.6.2，启动时释放到临时目录，正常停止后清理。第三方许可见 licenses 文件夹。
+Windows 便携版未经代码签名，macOS 通用版仅使用临时签名。桌面界面使用 Tauri 2、Tabler Icons 和 Chart.js，内置 Inter 和 Noto Sans SC 界面字体。Windows 网关使用已归档的开源组件 pcap2socks 0.6.2，启动时释放到临时目录，正常停止后清理。第三方许可见 licenses 文件夹，macOS 版位于应用包内的 Contents/Resources/licenses。
 
 组件与协议参考
 https://github.com/zhxie/pcap2socks/releases/tag/v0.6.2
@@ -81,3 +82,4 @@ https://developer.microsoft.com/microsoft-edge/webview2/
 https://www.rfc-editor.org/rfc/rfc1928#section-7
 https://www.rfc-editor.org/rfc/rfc9110#section-9.3.6
 
+https://support.apple.com/zh-cn/102445

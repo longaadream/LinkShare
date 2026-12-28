@@ -1,0 +1,62 @@
+name: Build macOS Universal
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    name: Apple Silicon and Intel
+    runs-on: macos-15
+    timeout-minutes: 35
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '12.0'
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '32'
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust targets
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          rustc -Vv
+      - name: Package both architectures and verify ad-hoc signature
+        run: sh ./build-macos.sh --universal
+      - name: Run offline functional tests on Apple Silicon
+        run: cargo test --locked --release --target aarch64-apple-darwin
+      - name: Check app and helper in the distribution archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          dest="$(mktemp -d)"
+          ditto -x -k target/linkshare-native.*/LinkShare-*-macOS-Universal.zip "$dest"
+          app="$dest/LinkShare.app"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          for binary in "$app/Contents/MacOS/linkshare" "$app/Contents/Helpers/pcap2socks"; do
+            lipo "$binary" -verify_arch arm64 x86_64
+            file "$binary"
+            otool -L "$binary"
+          done
+          "$app/Contents/Helpers/pcap2socks" --help > "$dest/helper-help"
+          head -n 3 "$dest/helper-help"
+          "$app/Contents/MacOS/linkshare" >"$dest/start.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          sleep 6
+          if ! kill -0 "$pid" 2>/dev/null; then
+            cat "$dest/start.log"
+            exit 1
+          fi
+          echo "LinkShare stayed running after launch on $(uname -m)"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: LinkShare-macOS-Universal
+          path: target/linkshare-native.*/LinkShare-*-macOS-Universal.zip
+          if-no-files-found: error
+          retention-days: 5
+          compression-level: 0
