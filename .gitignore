@@ -1,0 +1,32 @@
+# Build artifacts and generated Tauri schemas
+/target/
+/gen/schemas/
+/dist/
+*.pdb
+*.app/
+*.exe
+!vendor/pcap2socks.exe
+*.dll
+*.zip
+*.tar.gz
+
+# Machine-specific settings, credentials and runtime state
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.p12
+*.pfx
+profiles*.dat
+profile.dat
+gateway.lock
+instance.lock
+WebView2/
+*.log
+__pycache__/
+*.py[cod]
+.DS_Store
+Thumbs.db
+/.idea/
+/.vscode/

@@ -1,0 +1,8 @@
+* text=auto eol=lf
+*.exe binary
+*.ico binary
+*.png binary
+*.woff2 binary
+ui/chart.js linguist-vendored
+ui/icons.js linguist-vendored
+vendor/** linguist-vendored
