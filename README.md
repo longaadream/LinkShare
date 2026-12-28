@@ -1,5 +1,23 @@
 # LinkShare 2.2.0
 
+**[下载最新版本](https://github.com/longaadream/LinkShare/releases/latest)　·　[Switch 接入与断网恢复](docs/switch-setup.md)　·　[完整使用说明](使用说明.txt)**
+
+玩《以撒的结合》时，主机能打开同步界面，却卡在 Steam 登录页？如果电脑能正常访问 Steam，可以先用 LinkShare 做连通性检测，再让主机使用电脑的网络。LinkShare 免费使用，不提供代理节点，不读取游戏存档。存档同步由支持此功能的游戏版本完成。
+
+## 下载哪个文件？
+
+在 Release 页的 **Assets** 里按系统选择。Source code 是源码。
+
+| 系统 | 文件名标识 | 如何使用 |
+| --- | --- | --- |
+| Windows x64 | `Windows-x64.zip` | 完整解压后打开 `LinkShare.exe`，保留同目录 DLL。网关模式需要 [Npcap](https://npcap.com/#download) |
+| macOS 12 及以上 | `macOS-Universal.zip` | Apple 芯片和 Intel 共用一个包。解压后将整个 LinkShare.app 拖入「应用程序」。网关模式需要网卡访问权限 |
+| Linux x64 | `Linux-x64.tar.gz` | 以 Ubuntu 24.04 为基线，解压后执行 `./linkshare`。需 GTK 3 和 WebKitGTK 4.1，网关组件另备 |
+
+Windows 版未进行代码签名，Mac 版为临时签名，未经 Apple 公证。请从本仓库下载，核对 SHA-256。Mac 用户可参阅 [Apple 关于安全打开 App 的说明](https://support.apple.com/zh-cn/102445)。
+
+## 两种接入方式
+
 LinkShare 是用 Rust 和 Tauri 2 编写的局域网共享工具。它可以让同一家庭网络中的游戏机、手机和电脑使用这台电脑的 SOCKS5、HTTP、HTTPS 代理或系统网络。
 
 - **网关模式**适合 Switch 等可以手动设置 IPv4 的设备。按首页显示的参数填写 IP、子网掩码、网关和 DNS。
@@ -41,17 +59,21 @@ cargo build --release --locked --bin linkshare
 ./target/release/linkshare
 ```
 
-使用 `CARGO_TARGET_DIR` 时，相应调整路径。发布包对 Linux 使用 `CARGO_PROFILE_RELEASE_OPT_LEVEL=1` 和 `CARGO_PROFILE_RELEASE_CODEGEN_UNITS=32`。可用 `ldd` 核对运行库。便携包不包含系统 WebKitGTK。Windows 和 Linux 版本均为本地构建。
+使用 `CARGO_TARGET_DIR` 时，相应调整路径。发布包对 Linux 使用 `CARGO_PROFILE_RELEASE_OPT_LEVEL=1` 和 `CARGO_PROFILE_RELEASE_CODEGEN_UNITS=32`。可用 `ldd` 核对运行库。便携包不包含系统 WebKitGTK。Windows 和 Linux 版本均为本地构建。对外发布时使用 Rust 的 `--remap-path-prefix` 将本机构建目录映射到通用路径。
 
 ### macOS
 
 在安装了 Xcode Command Line Tools 和 Rust 的 Mac 上，在源码目录运行以下命令。
 
 ```sh
+# 只构建本机架构，使用外部网关组件
 sh ./build-macos.sh
+# 或构建双架构版本，附带双架构网关组件
+rustup target add aarch64-apple-darwin x86_64-apple-darwin
+sh ./build-macos.sh --universal
 ```
 
-脚本编译本机架构，在 Cargo 产物目录的新子目录内生成 LinkShare.app，写入网络权限用途说明，使用本机临时签名并打印路径。未进行开发者签名或公证。本次仅在交叉编译环境完成 `cargo check --target aarch64-apple-darwin` 与脚本语法、plist 格式检查，未在 Mac 上打包或运行。
+脚本在 Cargo 输出目录创建独立的子目录，生成使用临时签名的 LinkShare.app。通用版本会下载并校验 pcap2socks 的两个官方 macOS 发行包，用 lipo 合并应用和网关各自的两个架构，签名后生成 ZIP。网关仍需网卡访问权限，可参考 [Wireshark 的 ChmodBPF 说明](https://www.wireshark.org/docs/wsug_html_chunked/ChBuildInstallOSXInstall.html)。请勿以 root 身份运行整个应用。
 
 ## 工作方式
 
@@ -61,7 +83,7 @@ sh ./build-macos.sh
 - `src/relay.rs` 实现 Tokio 混合端口、TCP 双向复制、UDP 关联与流量统计。网关只在回环地址开放内部 SOCKS5 入口，混合模式仅绑定选中的局域网 IPv4。应用只做目标地址与域名格式筛选，交给外部代理解析的域名仍由代理控制，无法替代防火墙。
 - `src/dial.rs` 实现 SOCKS5、HTTP CONNECT、TLS 加密到代理的 HTTPS CONNECT、电脑路由、DNS over HTTPS。TLS 使用平台的 native-tls 实现。协议转换默认不直连回退。代理协议无法转发 UDP 时，可选择仅使用 DNS 兼容模式。
 - `src/windows.rs` 使用 Windows 网络适配器信息、任务对象、用户态加密和受限临时目录。网关借助预编译的开源 Rust 辅助程序 pcap2socks 处理链路层流量。任务对象绑定本程序创建的辅助进程，关闭时清理。软件不安装抓包驱动。
-- `src/unix.rs` 实现 macOS 和 Linux 的 IPv4 网卡枚举、代理环境变量读取、网关进程管理和配置保存。带认证信息的出口仅在内存中存在。缺少本机版 pcap2socks 时，首次使用默认选择混合代理。网关需要单独准备 pcap2socks、libpcap 以及对应网卡的访问权限，详见使用说明。
+- `src/unix.rs` 实现 macOS 和 Linux 的 IPv4 网卡枚举、代理环境变量读取、网关进程管理和配置保存。带认证信息的出口仅在内存中存在。缺少本机版 pcap2socks 时，首次使用默认选择混合代理。macOS 通用版优先使用包内的网关组件，Linux 需要自行准备 pcap2socks 和 libpcap。两者均需相应的网卡访问权限，详见使用说明。
 - `ui/` 使用本地页面、Chart.js 和 Tabler Icons。侧栏默认仅显示图标，鼠标悬停或键盘焦点进入时展开，移出后收起。固定状态通过 Ctrl+B 或 ⌘B 切换并随配置保存。设置、帮助和出口表单使用居中模态框。Inter 提供拉丁字形和等宽数字，Noto Sans SC 字体文件仅保留本版界面用字。新增文本在缺字时按系统字体回退。
 
 ## 测试
